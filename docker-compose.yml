@@ -1,0 +1,228 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: ragkms-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-ragkms}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-ragkms_secret}
+      POSTGRES_DB: ${POSTGRES_DB:-ragkms}
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-ragkms} -d ${POSTGRES_DB:-ragkms}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - ragkms-net
+
+  redis:
+    image: redis:7-alpine
+    container_name: ragkms-redis
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - ragkms-net
+
+  qdrant:
+    image: qdrant/qdrant:v1.13.4
+    container_name: ragkms-qdrant
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:6333:6333"
+      - "127.0.0.1:6334:6334"
+    volumes:
+      - qdrant_storage:/qdrant/storage
+      - qdrant_snapshots:/qdrant/snapshots
+    networks:
+      - ragkms-net
+
+  minio:
+    image: minio/minio:RELEASE.2025-02-28T09-55-16Z
+    container_name: ragkms-minio
+    restart: unless-stopped
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ACCESS_KEY:-ragkms_minio}
+      MINIO_ROOT_PASSWORD: ${MINIO_SECRET_KEY:-ragkms_minio_secret}
+    ports:
+      - "127.0.0.1:9000:9000"
+      - "127.0.0.1:9001:9001"
+    volumes:
+      - minio_data:/data
+    networks:
+      - ragkms-net
+
+  ollama:
+    image: ollama/ollama:0.5.13
+    container_name: ragkms-ollama
+    restart: unless-stopped
+    profiles: ["ollama-cpu", "ollama-gpu"]
+    ports:
+      - "127.0.0.1:11434:11434"
+    volumes:
+      - ollama_models:/root/.ollama
+    networks:
+      - ragkms-net
+
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: ragkms-backend
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-ragkms}:${POSTGRES_PASSWORD:-ragkms_secret}@postgres:5432/${POSTGRES_DB:-ragkms}
+      REDIS_URL: redis://redis:6379/0
+      CELERY_BROKER_URL: redis://redis:6379/0
+      CELERY_RESULT_BACKEND: redis://redis:6379/1
+      TASK_RUNNER_MODE: celery
+      STORAGE_BACKEND: minio
+      MINIO_ENDPOINT: minio:9000
+      QDRANT_MODE: server
+      QDRANT_URL: http://qdrant:6333
+      OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-http://host.docker.internal:11434}
+      OFFLINE_MODE: "true"
+      CLOUD_AI_ENABLED: "false"
+    volumes:
+      - local_models:/app/data/models
+      - backups_data:/app/data/backups
+      - imports_data:/data/ragkms/imports:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      qdrant:
+        condition: service_started
+      minio:
+        condition: service_started
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    deploy:
+      resources:
+        limits:
+          memory: 4G
+    networks:
+      - ragkms-net
+
+  worker:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: ragkms-worker
+    restart: unless-stopped
+    command: ["celery", "-A", "app.workers.celery_app:celery_app", "worker", "--loglevel=info", "--concurrency=2", "-Q", "documents,indexing,maintenance,celery"]
+    env_file:
+      - .env
+    environment:
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-ragkms}:${POSTGRES_PASSWORD:-ragkms_secret}@postgres:5432/${POSTGRES_DB:-ragkms}
+      REDIS_URL: redis://redis:6379/0
+      CELERY_BROKER_URL: redis://redis:6379/0
+      CELERY_RESULT_BACKEND: redis://redis:6379/1
+      TASK_RUNNER_MODE: celery
+      STORAGE_BACKEND: minio
+      MINIO_ENDPOINT: minio:9000
+      QDRANT_MODE: server
+      QDRANT_URL: http://qdrant:6333
+      OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-http://host.docker.internal:11434}
+      OFFLINE_MODE: "true"
+      CLOUD_AI_ENABLED: "false"
+    volumes:
+      - local_models:/app/data/models
+      - backups_data:/app/data/backups
+      - imports_data:/data/ragkms/imports:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      qdrant:
+        condition: service_started
+      minio:
+        condition: service_started
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    deploy:
+      resources:
+        limits:
+          memory: 16G
+    networks:
+      - ragkms-net
+
+  celery-beat:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: ragkms-celery-beat
+    restart: unless-stopped
+    command: ["celery", "-A", "app.workers.celery_app:celery_app", "beat", "--loglevel=info"]
+    env_file:
+      - .env
+    environment:
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-ragkms}:${POSTGRES_PASSWORD:-ragkms_secret}@postgres:5432/${POSTGRES_DB:-ragkms}
+      REDIS_URL: redis://redis:6379/0
+      CELERY_BROKER_URL: redis://redis:6379/0
+      CELERY_RESULT_BACKEND: redis://redis:6379/1
+      TASK_RUNNER_MODE: celery
+    depends_on:
+      redis:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+    networks:
+      - ragkms-net
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+      args:
+        NEXT_PUBLIC_API_URL: /api/v1
+    container_name: ragkms-frontend
+    restart: unless-stopped
+    environment:
+      NEXT_PUBLIC_API_URL: /api/v1
+    depends_on:
+      - backend
+    networks:
+      - ragkms-net
+
+  nginx:
+    image: nginx:1.27-alpine
+    container_name: ragkms-nginx
+    restart: unless-stopped
+    ports:
+      - "80:80"
+    volumes:
+      - ./infra/nginx/nginx.conf:/etc/nginx/conf.d/default.conf:ro
+    depends_on:
+      - frontend
+      - backend
+    networks:
+      - ragkms-net
+
+volumes:
+  pg_data:
+  redis_data:
+  qdrant_storage:
+  qdrant_snapshots:
+  minio_data:
+  ollama_models:
+  local_models:
+  backups_data:
+  imports_data:
+
+networks:
+  ragkms-net:
+    driver: bridge

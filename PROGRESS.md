@@ -1,0 +1,28 @@
+# Progres Implementasi — RAG-KMS
+
+**Terakhir diperbarui:** 2026-12-30
+
+## Status Milestone
+
+| Milestone | Status | Ringkasan Hasil Nyata |
+| --- | --- | --- |
+| **M0: Foundation & Design** | Selesai | Audit lingkungan, `ARCHITECTURE.md`, `REQUIREMENTS.md`, `ROADMAP.md`, `AGENTS.md`, `README.md`, `docs/DATABASE_DESIGN.md` (ERD 43 tabel), `docs/API_CONTRACT.md`, `docs/UI_SITEMAP.md`, `.env.example`. |
+| **M1: Backend Core, DB & RBAC** | Selesai | 43 tabel SQLAlchemy 2.0, migrasi awal Alembic (`99c3e3845b25_initial_43_tables_ragkms.py`), seeder idempotent (4 role, 4 akun default, 8 template KB, 5 model embedding, koneksi Qdrant, pengaturan sistem), JWT + API Key HMAC-SHA256, Fernet secret encryption, RBAC & KB-level permission, audit trail, rate limiting. |
+| **M2: Ingestion, Parsing, OCR & 24-Stage Pipeline** | Selesai | Storage adapter (`local` & `minio`), upload single/bulk/ZIP (proteksi ZIP bomb & path traversal)/local-dir, deteksi MIME/SHA-256/duplikat/password/versi, parser multi-format (PDF PyMuPDF, DOCX, XLSX, PPTX, CSV, HTML/XML dengan sanitasi XSS, TXT/MD/JSON/RTF, gambar, wrapper LibreOffice headless), RapidOCR (PaddleOCR ONNX lokal) + adapter Tesseract/PaddleOCR/OCRmyPDF, Document Intelligence (struktur peraturan Indonesia BAB/Bagian/Paragraf/Pasal/Ayat/Lampiran), normalisasi teks, Intermediate JSON v1.0 & export 6 format, 24-stage idempotent pipeline + Celery + SSE. |
+| **M3: Chunking, Embedding, Qdrant & Retrieval** | Selesai | 14 strategi chunking (termasuk `article_aware` & `parent_child`), adapter embedding (`ollama`, `sentence_transformers`, `huggingface_local`, `openai_compatible`, `local_hash`) + fingerprint & cache reuse, Qdrant Vector DB adapter (staging/active generation, alias switching, deterministic UUIDv5, reconciliation, reindex) + stub jujur `planned` untuk `pgvector`/`milvus`/`chromadb`, Retrieval engine (Dense, BM25, Hybrid RRF, Metadata filter, Reranker, Parent-Child, Side-by-side) dengan pre-retrieval KB permission check. |
+| **M4: Review, Chunk Editor, Quality, Approval & Backup** | Selesai | API Document Review (4 lapisan terpisah: original, raw_extracted immutable, normalized, reviewed + re-OCR per halaman + revisi), Chunk Editor API (edit/add/delete/merge/split/compare/approve/stale flagging), Data Quality 4 pilar + Quality Gate + Evaluation Dataset & IR metrics nyata (`NOT EVALUATED` bila kosong), Approval & Publication + Rollback, Backup/Verify/Restore + CLI `scripts/ops.py`. |
+| **M5: Full-Stack Frontend (16 Menus + Wizard)** | Selesai | Next.js 15.5.7 + React 19 + TypeScript strict + Tailwind CSS + TanStack Query v5 + Lucide, default Bahasa Indonesia + English toggle, 16 menu fungsional penuh terhubung ke 106 endpoint REST API v1 + 10-Step Operator Onboarding Wizard + 3-Panel Visual Document Review + Visual Chunk Editor + Live SSE Processing Center. `tsc --noEmit` & `next build` sukses tanpa error. |
+| **M6: Deployment, Dataset, Testing & Manuals** | Selesai | `docker-compose.yml` (PostgreSQL 16, Redis, Qdrant, MinIO, Backend, Celery Worker, Celery Beat, Frontend, Nginx, optional Ollama), Dockerfiles, `infra/nginx/nginx.conf` & `nginx.tls.conf`, `Makefile`, 12 berkas sample dataset (`sample_data/`), live `/manual` + 5 PDF panduan resmi ber-screenshot (`docs/manuals/pdf/`), suite pengujian otomatis & 18 acceptance tests lulus. |
+| **M7: Paket A/B/C & 7 Advanced RAG Upgrades (v1.2.0)** | Selesai | 46 tabel DB (`dae5532c66c5`), Dynamic Vector DB Config + `PgVectorAdapter`, DLQ & Celery Beat, AI-assist human-approved diff, serta **7 peningkatan kualitas RAG**: (1) Domain Glossary/Sinonim + Stemming Indonesia, (2) Cross-Reference Linker & Expansion (`Pasal`/`UU`), (3) Near-Duplicate Stage 15/Chunk + MMR Diversity, (4) Neighbor Window `±N` + Table Dual-Indexing, (5) Temporal/Lifecycle Filter + Recency Boost, (6) Retrieval Observability Zero-Hit Analytics + External Feedback Loop, (7) Real Ollama Neural Embedding `all-minilm` (384d) terverifikasi penuh (**19/19 pytest PASS, 0 skipped**). |
+
+## Fitur Belum Diimplementasikan (Disampaikan Secara Jujur)
+
+- **Vector DB Adapter Sekunder (`milvus`, `chromadb`):** Interface adapter dan status kapabilitas tersedia, namun berstatus `planned` / `NotImplementedError`. **Qdrant** (default) dan **PostgreSQL `pgvector`** (`PgVectorAdapter`) telah diimplementasikan.
+- **Connector Ingestion Eksternal (Google Drive, OneDrive, SharePoint, SFTP, CMS, DMS):** Disiapkan pada rancangan arsitektur modular, belum diimplementasikan.
+- **Antivirus ClamAV Scanning:** Hook arsitektur tersedia pada Stage 01, memerlukan daemon `clamd` eksternal di lingkungan target.
+
+## Keterbatasan Lingkungan Uji Lokal
+
+1. **Docker Daemon:** Socket `/var/run/docker.sock` pada host pengembangan mengembalikan *permission denied* untuk user non-root; oleh karena itu file `docker-compose.yml`, `Dockerfile`, dan `nginx.conf` tidak dijalankan langsung sebagai container di host ini, melainkan seluruh aplikasi diuji nyata secara native (FastAPI + Alembic + Qdrant Local Engine + RapidOCR + Ollama `all-minilm` + Next.js production server).
+2. **Binary Host Opsional (`libreoffice`, `tesseract`, `ocrmypdf`):** Tidak terpasang di host pengembangan (tetapi sudah disertakan pada `backend/Dockerfile` produksi). Pada host lokal, OCR diuji nyata menggunakan **RapidOCR (PaddleOCR ONNX)**.
+3. **PostgreSQL + `pgvector` Server:** `psql` / server PostgreSQL lokal tidak berjalan pada host pengembangan ini (tersedia di `docker-compose.yml` untuk produksi); validasi parameter DSN & error handling `PgVectorAdapter` telah teruji, sedangkan eksekusi SQL vector index penuh dijalankan di lingkungan PostgreSQL produksi.

@@ -104,6 +104,7 @@ make frontend-dev
 - [docs/manuals/REVIEWER_MANUAL.md](docs/manuals/REVIEWER_MANUAL.md) — Panduan Role **Reviewer** (dengan screenshot Quality Gate, Approval & Rollback)
 - [docs/manuals/DEVELOPER_MANUAL.md](docs/manuals/DEVELOPER_MANUAL.md) — Panduan Role **Developer / API Consumer** (dengan screenshot Retrieval & API Key)
 - [docs/manuals/ADMIN_MANUAL.md](docs/manuals/ADMIN_MANUAL.md) — Panduan Role **Administrator** (dengan screenshot Konfigurasi Dinamis Vector DB, RBAC & Backup)
+- **User Manual PDF Siap Cetak:** [RAG-KMS_User_Manual_Lengkap.pdf](docs/manuals/pdf/RAG-KMS_User_Manual_Lengkap.pdf) (29 hal.), [Operator PDF](docs/manuals/pdf/RAG-KMS_Manual_Operator.pdf), [Reviewer PDF](docs/manuals/pdf/RAG-KMS_Manual_Reviewer.pdf), [Developer PDF](docs/manuals/pdf/RAG-KMS_Manual_Developer.pdf), [Administrator PDF](docs/manuals/pdf/RAG-KMS_Manual_Administrator.pdf) — juga tersedia **Live di GUI** pada menu `/manual`.
 - [docs/manuals/INSTALLATION_OFFLINE.md](docs/manuals/INSTALLATION_OFFLINE.md) — Panduan Instalasi & Mode Offline
 - [docs/manuals/BACKUP_RECOVERY.md](docs/manuals/BACKUP_RECOVERY.md) — Panduan Backup & Pemulihan
 - [docs/manuals/TROUBLESHOOTING.md](docs/manuals/TROUBLESHOOTING.md) — Panduan Pemecahan Masalah
