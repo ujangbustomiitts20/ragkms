@@ -22,6 +22,7 @@ import {
   Card,
   CardContent,
   CardHeader,
+  ConfirmDialog,
   Input,
   Modal,
   Select,
@@ -56,6 +57,7 @@ export default function VectorsPage() {
   const [newColName, setNewColName] = useState("");
   const [newColDim, setNewColDim] = useState(384);
   const [newColMetric, setNewColMetric] = useState("cosine");
+  const [deleteConnTarget, setDeleteConnTarget] = useState<any | null>(null);
 
   const adaptersQ = useQuery({ queryKey: ["vec-adapters"], queryFn: () => apiFetch<any[]>("/vectors/adapters") });
   const connsQ = useQuery({ queryKey: ["vec-conns"], queryFn: () => apiFetch<any[]>("/vectors/connections") });
@@ -304,9 +306,7 @@ export default function VectorsPage() {
                       size="sm"
                       variant="ghost"
                       className="text-rose-600 hover:bg-rose-50"
-                      onClick={() => {
-                        if (confirm(`Hapus koneksi '${c.name}'?`)) deleteConnMut.mutate(c.id);
-                      }}
+                      onClick={() => setDeleteConnTarget(c)}
                     >
                       <Trash2 className="h-3.5 w-3.5" />
                     </Button>
@@ -630,6 +630,21 @@ export default function VectorsPage() {
           </div>
         </div>
       </Modal>
+
+      <ConfirmDialog
+        open={!!deleteConnTarget}
+        title="Hapus Koneksi Vector Database?"
+        description={`Profil koneksi '${deleteConnTarget?.name || ""}' (${deleteConnTarget?.adapter_type || ""}) akan dihapus dari daftar koneksi.`}
+        confirmLabel="Ya, Hapus Koneksi"
+        busy={deleteConnMut.isPending}
+        onCancel={() => setDeleteConnTarget(null)}
+        onConfirm={() => {
+          if (deleteConnTarget) {
+            deleteConnMut.mutate(deleteConnTarget.id);
+            setDeleteConnTarget(null);
+          }
+        }}
+      />
     </div>
   );
 }

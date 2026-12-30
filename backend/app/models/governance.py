@@ -229,3 +229,23 @@ class RetrievalFeedback(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     rating: Mapped[str] = mapped_column(String(24), nullable=False, index=True)  # relevant | irrelevant
     comment: Mapped[str | None] = mapped_column(Text, nullable=True)
     submitted_by: Mapped[str | None] = mapped_column(String(120), nullable=True)
+
+
+class WebhookEndpoint(Base, UUIDPrimaryKeyMixin, TimestampMixin):
+    """HMAC-SHA256 signed webhook subscription triggered on KB publish / rollback events."""
+
+    __tablename__ = "webhook_endpoints"
+
+    knowledge_base_id: Mapped[str | None] = mapped_column(
+        String(36), ForeignKey("knowledge_bases.id", ondelete="CASCADE"), nullable=True, index=True
+    )
+    name: Mapped[str] = mapped_column(String(160), nullable=False)
+    target_url: Mapped[str] = mapped_column(String(500), nullable=False)
+    encrypted_secret: Mapped[str | None] = mapped_column(Text, nullable=True)
+    events_json: Mapped[list[str]] = mapped_column(
+        JSON, default=lambda: ["kb.published", "kb.rolled_back"], nullable=False
+    )
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    last_triggered_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_status_code: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    last_error: Mapped[str | None] = mapped_column(Text, nullable=True)

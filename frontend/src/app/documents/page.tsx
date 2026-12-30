@@ -1,28 +1,51 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { Suspense, useEffect, useState } from "react";
 import Link from "next/link";
+import { useSearchParams } from "next/navigation";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { BookOpen, Download, History, Play, RefreshCw, Scissors, Trash2, Upload } from "lucide-react";
+import { BookOpen, Download, FileDown, History, Play, RefreshCw, Scissors, Trash2, Upload } from "lucide-react";
 import { apiFetch, buildAuthedUrl } from "@/lib/api";
 import { useApp } from "@/components/providers";
-import { Badge, Button, Card, CardContent, Input, Modal, Select, StatusBadge } from "@/components/ui/primitives";
+import {
+  Badge,
+  Button,
+  Card,
+  CardContent,
+  ConfirmDialog,
+  EmptyState,
+  Input,
+  Modal,
+  Select,
+  Skeleton,
+  StatusBadge,
+} from "@/components/ui/primitives";
 
-export default function DocumentsPage() {
-  const { notify } = useApp();
+function DocumentsContent() {
+  const { notify, t } = useApp();
   const qc = useQueryClient();
+  const searchParams = useSearchParams();
+  const urlQ = searchParams.get("q") || "";
 
   const [kbId, setKbId] = useState("");
   const [statusFilter, setStatusFilter] = useState("");
-  const [q, setQ] = useState("");
+  const [q, setQ] = useState(urlQ);
   const [page, setPage] = useState(1);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
 
-  // Version History & Upload v2 Modals
+  // Sync URL ?q= from Global Search in Header
+  useEffect(() => {
+    setQ(urlQ);
+    setPage(1);
+  }, [urlQ]);
+
+  // Modals & Confirm Dialogs
   const [versionModalDocId, setVersionModalDocId] = useState<string | null>(null);
   const [uploadV2Doc, setUploadV2Doc] = useState<any | null>(null);
   const [v2File, setV2File] = useState<File | null>(null);
   const [exportDoc, setExportDoc] = useState<any | null>(null);
+  const [confirmDeleteDoc, setConfirmDeleteDoc] = useState<any | null>(null);
+  const [confirmBulkDelete, setConfirmBulkDelete] = useState(false);
 
   const kbsQ = useQuery({
     queryKey: ["knowledge-bases"],
@@ -81,7 +104,9 @@ export default function DocumentsPage() {
   const deleteMut = useMutation({
     mutationFn: (docId: string) => apiFetch(`/documents/${docId}`, { method: "DELETE" }),
     onSuccess: () => {
+      setConfirmDeleteDoc(null);
       qc.invalidateQueries({ queryKey: ["documents"] });
+      qc.invalidateQueries({ queryKey: ["system-stats"] });
       notify("Dokumen beserta vector Qdrant terkait berhasil dihapus.", "success");
     },
     onError: (e: any) => notify(e.message, "error"),
@@ -94,8 +119,10 @@ export default function DocumentsPage() {
         body: JSON.stringify({ document_ids: selectedIds, action }),
       }),
     onSuccess: (res: any) => {
+      setConfirmBulkDelete(false);
       setSelectedIds([]);
       qc.invalidateQueries({ queryKey: ["documents"] });
+      qc.invalidateQueries({ queryKey: ["system-stats"] });
       notify(`Bulk action '${res.action}' selesai pada ${res.count} dokumen.`, "success");
     },
     onError: (e: any) => notify(e.message, "error"),
@@ -111,10 +138,8 @@ export default function DocumentsPage() {
     <div className="space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-xl font-bold">Document Library</h1>
-          <p className="text-xs text-muted-foreground">
-            Kelola seluruh dokumen, riwayat versi, upload versi baru (v2), export 6 format intermediate, dan hapus aman beserta vector.
-          </p>
+          <h1 className="text-xl font-bold">{t("docs_title")}</h1>
+          <p className="text-xs text-muted-foreground">{t("docs_subtitle")}</p>
         </div>
         <div className="flex items-center gap-2">
           {selectedIds.length > 0 && (
@@ -122,21 +147,13 @@ export default function DocumentsPage() {
               <Button size="sm" variant="secondary" onClick={() => bulkMut.mutate("process")}>
                 Proses ({selectedIds.length})
               </Button>
-              <Button
-                size="sm"
-                variant="destructive"
-                onClick={() => {
-                  if (confirm(`Hapus ${selectedIds.length} dokumen beserta vector terkait?`)) {
-                    bulkMut.mutate("delete");
-                  }
-                }}
-              >
+              <Button size="sm" variant="destructive" onClick={() => setConfirmBulkDelete(true)}>
                 Hapus ({selectedIds.length})
               </Button>
             </>
           )}
           <Button size="sm" variant="outline" onClick={() => docsQ.refetch()}>
-            <RefreshCw className="h-3.5 w-3.5" /> Muat Ulang
+            <RefreshCw className="h-3.5 w-3.5" /> {t("refresh")}
           </Button>
         </div>
       </div>
@@ -152,13 +169,13 @@ export default function DocumentsPage() {
               setPage(1);
             }}
           />
-          <Select value={kbId} onChange={(e) => setKbId(e.target.value)}>
+          <Select value={kbId} onChange={(e) => { setKbId(e.target.value); setPage(1); }}>
             <option value="">Semua Knowledge Base</option>
             {(kbsQ.data || []).map((kb) => (
               <option key={kb.id} value={kb.id}>{kb.name}</option>
             ))}
           </Select>
-          <Select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)}>
+          <Select value={statusFilter} onChange={(e) => { setStatusFilter(e.target.value); setPage(1); }}>
             <option value="">Semua Status</option>
             {["UPLOADED", "QUEUED", "PROCESSING", "OCR_REQUIRED", "EXTRACTED", "REVIEW_REQUIRED", "CHUNKED", "EMBEDDING", "INDEXED", "READY_FOR_APPROVAL", "PUBLISHED", "FAILED", "ARCHIVED"].map((st) => (
               <option key={st} value={st}>{st}</option>
@@ -173,95 +190,119 @@ export default function DocumentsPage() {
       {/* Table */}
       <Card>
         <CardContent className="p-0 overflow-x-auto">
-          <table className="w-full text-xs">
-            <thead>
-              <tr className="border-b bg-slate-50 text-left text-muted-foreground">
-                <th className="p-3 w-8">
-                  <input
-                    type="checkbox"
-                    checked={items.length > 0 && selectedIds.length === items.length}
-                    onChange={(e) => setSelectedIds(e.target.checked ? items.map((d: any) => d.id) : [])}
-                  />
-                </th>
-                <th className="p-3">Dokumen</th>
-                <th className="p-3">Tipe / Bahasa</th>
-                <th className="p-3">Versi</th>
-                <th className="p-3">Hal / Chunk</th>
-                <th className="p-3">Status</th>
-                <th className="p-3 text-right">Aksi</th>
-              </tr>
-            </thead>
-            <tbody>
-              {items.map((doc: any) => (
-                <tr key={doc.id} className="border-b last:border-0 hover:bg-slate-50/70">
-                  <td className="p-3">
-                    <input type="checkbox" checked={selectedIds.includes(doc.id)} onChange={() => toggleSelect(doc.id)} />
-                  </td>
-                  <td className="p-3">
-                    <div className="font-semibold text-slate-900">{doc.title}</div>
-                    <div className="text-[11px] text-muted-foreground">
-                      {doc.filename} · {(doc.file_size_bytes / 1024).toFixed(1)} KB
-                      {doc.is_supported === false && (
-                        <span className="ml-2 text-rose-600 font-medium">UNSUPPORTED: {doc.unsupported_reason}</span>
-                      )}
-                    </div>
-                  </td>
-                  <td className="p-3">
-                    <div>{doc.document_type}</div>
-                    <div className="text-[11px] text-muted-foreground uppercase">{doc.language}</div>
-                  </td>
-                  <td className="p-3">
-                    <button
-                      onClick={() => setVersionModalDocId(doc.id)}
-                      className="inline-flex items-center gap-1 rounded bg-slate-100 px-2 py-0.5 font-semibold hover:bg-blue-100 text-primary"
-                      title="Lihat Riwayat Versi"
-                    >
-                      v{doc.current_version_number} <History className="h-3 w-3" />
-                    </button>
-                  </td>
-                  <td className="p-3">{doc.page_count} hal · {doc.chunk_count} chunk</td>
-                  <td className="p-3"><StatusBadge status={doc.status} /></td>
-                  <td className="p-3 text-right">
-                    <div className="inline-flex flex-wrap items-center justify-end gap-1">
-                      <Button size="sm" variant="outline" title="Proses Pipeline" onClick={() => processMut.mutate(doc.id)}>
-                        <Play className="h-3 w-3" />
-                      </Button>
-                      <Button size="sm" variant="outline" title="Upload Versi Baru (v2)" onClick={() => setUploadV2Doc(doc)}>
-                        <Upload className="h-3 w-3" />
-                      </Button>
-                      <Link href={`/review?docId=${doc.id}`}>
-                        <Button size="sm" variant="outline" title="Document Review">
-                          <BookOpen className="h-3 w-3" />
-                        </Button>
-                      </Link>
-                      <Link href={`/chunks?docId=${doc.id}`}>
-                        <Button size="sm" variant="outline" title="Chunk Editor">
-                          <Scissors className="h-3 w-3" />
-                        </Button>
-                      </Link>
-                      <Button size="sm" variant="ghost" title="Export 6 Format (TXT/MD/JSON/JSONL/CSV/HTML)" onClick={() => setExportDoc(doc)}>
-                        <Download className="h-3 w-3" />
-                      </Button>
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        className="text-rose-600 hover:bg-rose-50"
-                        title="Hapus Dokumen & Vector"
-                        onClick={() => {
-                          if (confirm(`Hapus '${doc.filename}' beserta seluruh vector terkait?`)) deleteMut.mutate(doc.id);
-                        }}
-                      >
-                        <Trash2 className="h-3 w-3" />
-                      </Button>
-                    </div>
-                  </td>
+          {docsQ.isLoading ? (
+            <div className="p-4 space-y-2.5">
+              <Skeleton className="h-10 w-full" />
+              <Skeleton className="h-10 w-full" />
+              <Skeleton className="h-10 w-full" />
+            </div>
+          ) : items.length === 0 ? (
+            <div className="p-6">
+              <EmptyState
+                title="Belum ada dokumen yang cocok"
+                description={
+                  q
+                    ? `Tidak ditemukan dokumen untuk kata kunci "${q}". Coba ubah kata kunci atau bersihkan filter.`
+                    : "Unggah dokumen pertama Anda di halaman Import Dokumen untuk memulai pipeline 24-stage."
+                }
+                action={
+                  <Link href="/import">
+                    <Button size="sm">Buka Import Dokumen</Button>
+                  </Link>
+                }
+              />
+            </div>
+          ) : (
+            <table className="w-full text-xs">
+              <thead>
+                <tr className="border-b bg-slate-50 text-left text-muted-foreground">
+                  <th className="p-3 w-8">
+                    <input
+                      type="checkbox"
+                      checked={items.length > 0 && selectedIds.length === items.length}
+                      onChange={(e) => setSelectedIds(e.target.checked ? items.map((d: any) => d.id) : [])}
+                    />
+                  </th>
+                  <th className="p-3">Dokumen</th>
+                  <th className="p-3">Tipe / Bahasa</th>
+                  <th className="p-3">Versi</th>
+                  <th className="p-3">Hal / Chunk</th>
+                  <th className="p-3">Status</th>
+                  <th className="p-3 text-right">Aksi</th>
                 </tr>
-              ))}
-              {items.length === 0 && (
-                <tr><td colSpan={7} className="p-10 text-center text-muted-foreground">Belum ada dokumen yang cocok dengan filter.</td></tr>
-              )}
-            </tbody>
-          </table>
+              </thead>
+              <tbody>
+                {items.map((doc: any) => (
+                  <tr key={doc.id} className="border-b last:border-0 hover:bg-slate-50/70">
+                    <td className="p-3">
+                      <input type="checkbox" checked={selectedIds.includes(doc.id)} onChange={() => toggleSelect(doc.id)} />
+                    </td>
+                    <td className="p-3">
+                      <div className="font-semibold text-slate-900">{doc.title}</div>
+                      <div className="text-[11px] text-muted-foreground">
+                        {doc.filename} · {(doc.file_size_bytes / 1024).toFixed(1)} KB
+                        {doc.is_supported === false && (
+                          <span className="ml-2 text-rose-600 font-medium">UNSUPPORTED: {doc.unsupported_reason}</span>
+                        )}
+                      </div>
+                    </td>
+                    <td className="p-3">
+                      <div>{doc.document_type}</div>
+                      <div className="text-[11px] text-muted-foreground uppercase">{doc.language}</div>
+                    </td>
+                    <td className="p-3">
+                      <button
+                        onClick={() => setVersionModalDocId(doc.id)}
+                        className="inline-flex items-center gap-1 rounded bg-slate-100 px-2 py-0.5 font-semibold hover:bg-blue-100 text-primary"
+                        title="Lihat Riwayat Versi"
+                      >
+                        v{doc.current_version_number} <History className="h-3 w-3" />
+                      </button>
+                    </td>
+                    <td className="p-3">{doc.page_count} hal · {doc.chunk_count} chunk</td>
+                    <td className="p-3"><StatusBadge status={doc.status} /></td>
+                    <td className="p-3 text-right">
+                      <div className="inline-flex flex-wrap items-center justify-end gap-1">
+                        <Button size="sm" variant="outline" title="Proses Pipeline" onClick={() => processMut.mutate(doc.id)}>
+                          <Play className="h-3 w-3" />
+                        </Button>
+                        <Button size="sm" variant="outline" title="Upload Versi Baru (v2)" onClick={() => setUploadV2Doc(doc)}>
+                          <Upload className="h-3 w-3" />
+                        </Button>
+                        <Link href={`/review?docId=${doc.id}`}>
+                          <Button size="sm" variant="outline" title="Document Review">
+                            <BookOpen className="h-3 w-3" />
+                          </Button>
+                        </Link>
+                        <Link href={`/chunks?docId=${doc.id}`}>
+                          <Button size="sm" variant="outline" title="Chunk Editor">
+                            <Scissors className="h-3 w-3" />
+                          </Button>
+                        </Link>
+                        <a href={buildAuthedUrl(`/documents/${doc.id}/download`)} target="_blank" rel="noreferrer">
+                          <Button size="sm" variant="ghost" title="Unduh File Asli (Immutable)">
+                            <FileDown className="h-3 w-3" />
+                          </Button>
+                        </a>
+                        <Button size="sm" variant="ghost" title="Export 6 Format (TXT/MD/JSON/JSONL/CSV/HTML)" onClick={() => setExportDoc(doc)}>
+                          <Download className="h-3 w-3" />
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          className="text-rose-600 hover:bg-rose-50"
+                          title="Hapus Dokumen & Vector"
+                          onClick={() => setConfirmDeleteDoc(doc)}
+                        >
+                          <Trash2 className="h-3 w-3" />
+                        </Button>
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
         </CardContent>
       </Card>
 
@@ -294,14 +335,23 @@ export default function DocumentsPage() {
       <Modal open={!!versionModalDocId} title={`Riwayat Versi — ${docDetailQ.data?.title || ""}`} onClose={() => setVersionModalDocId(null)}>
         <div className="space-y-2 text-xs">
           {(docDetailQ.data?.versions || []).map((v: any) => (
-            <div key={v.id} className="flex items-center justify-between rounded border p-3">
+            <div key={v.id} className="flex items-center justify-between gap-2 rounded border p-3">
               <div>
                 <div className="font-semibold">Versi v{v.version_number} — {v.filename}</div>
                 <div className="text-[11px] text-muted-foreground font-mono">
                   SHA-256: {v.sha256_checksum.slice(0, 24)}... · {(v.file_size_bytes / 1024).toFixed(1)} KB · {v.page_count} hal
                 </div>
               </div>
-              <StatusBadge status={v.status} />
+              <div className="flex items-center gap-2">
+                <a
+                  href={buildAuthedUrl(`/documents/${versionModalDocId}/download?version_number=${v.version_number}`)}
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  <Button size="sm" variant="outline"><FileDown className="h-3 w-3" /> Unduh</Button>
+                </a>
+                <StatusBadge status={v.status} />
+              </div>
             </div>
           ))}
         </div>
@@ -333,13 +383,41 @@ export default function DocumentsPage() {
             ))}
           </div>
           <div className="pt-2 border-t flex items-center justify-between">
-            <a href={buildAuthedUrl(`/documents/${exportDoc?.id}/original`)} target="_blank" rel="noreferrer">
+            <a href={buildAuthedUrl(`/documents/${exportDoc?.id}/download`)} target="_blank" rel="noreferrer">
               <Badge variant="info">Unduh File Asli (Immutable)</Badge>
             </a>
             <Button size="sm" variant="ghost" onClick={() => setExportDoc(null)}>Tutup</Button>
           </div>
         </div>
       </Modal>
+
+      <ConfirmDialog
+        open={!!confirmDeleteDoc}
+        title="Hapus Dokumen & Vector Terkait?"
+        description={`Dokumen '${confirmDeleteDoc?.filename || ""}' beserta seluruh chunk dan vector point Qdrant terkait akan dihapus bersih tanpa meninggalkan orphan vector.`}
+        confirmLabel="Ya, Hapus Dokumen"
+        busy={deleteMut.isPending}
+        onCancel={() => setConfirmDeleteDoc(null)}
+        onConfirm={() => confirmDeleteDoc && deleteMut.mutate(confirmDeleteDoc.id)}
+      />
+
+      <ConfirmDialog
+        open={confirmBulkDelete}
+        title={`Hapus ${selectedIds.length} Dokumen Terpilih?`}
+        description="Seluruh dokumen yang dicentang beserta chunk dan vector terkait akan dihapus. Tindakan ini tidak dapat dibatalkan."
+        confirmLabel={`Ya, Hapus ${selectedIds.length} Dokumen`}
+        busy={bulkMut.isPending}
+        onCancel={() => setConfirmBulkDelete(false)}
+        onConfirm={() => bulkMut.mutate("delete")}
+      />
     </div>
+  );
+}
+
+export default function DocumentsPage() {
+  return (
+    <Suspense fallback={<div className="p-6 text-xs text-muted-foreground">Memuat Document Library...</div>}>
+      <DocumentsContent />
+    </Suspense>
   );
 }

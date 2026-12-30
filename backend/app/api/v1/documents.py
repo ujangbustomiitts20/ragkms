@@ -678,3 +678,41 @@ def reindex_document(
     if not kb or not ver:
         raise HTTPException(status_code=404, detail="KB or DocumentVersion missing")
     return embed_and_index_document(db, kb=kb, document=doc, document_version=ver, force_reembed=force_reembed)
+
+
+@router.get("/{doc_id}/download")
+def download_document_attachment(
+    doc_id: str,
+    version_number: int | None = None,
+    auth: AuthContext = Depends(get_auth_context),
+    db: Session = Depends(get_db),
+) -> Response:
+    """Download the immutable original uploaded file (permission checked first)."""
+    doc = db.execute(select(Document).where(Document.id == doc_id, Document.is_deleted.is_(False))).scalar_one_or_none()
+    if not doc:
+        raise HTTPException(status_code=404, detail="Document not found")
+    enforce_kb_permission(db, auth, doc.knowledge_base_id, "read")
+
+    if version_number is not None:
+        ver = db.execute(
+            select(DocumentVersion).where(
+                DocumentVersion.document_id == doc.id,
+                DocumentVersion.version_number == version_number,
+            )
+        ).scalar_one_or_none()
+    else:
+        ver = db.get(DocumentVersion, doc.current_version_id) if doc.current_version_id else None
+    if not ver:
+        raise HTTPException(status_code=404, detail="Document version not found")
+
+    try:
+        raw_bytes = get_storage_adapter().get_bytes(ver.storage_key)
+    except Exception as exc:
+        raise HTTPException(status_code=404, detail=f"File asli tidak ditemukan di storage: {exc}") from exc
+
+    safe_name = ver.filename.replace('"', "").replace("\n", "").replace("\r", "")
+    return Response(
+        content=raw_bytes,
+        media_type=ver.mime_type or "application/octet-stream",
+        headers={"Content-Disposition": f'attachment; filename="{safe_name}"'},
+    )

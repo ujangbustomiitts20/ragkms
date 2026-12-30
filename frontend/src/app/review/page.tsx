@@ -115,6 +115,22 @@ function DocumentReviewInner() {
   const currentPageObj = pages.find((p: any) => p.page_number === selectedPage) || pages[0];
   const rawLayer = contentQ.data?.layers?.raw_extracted;
 
+  // Keyboard navigation (← / →) across document pages when not editing text
+  useEffect(() => {
+    if (!pages.length) return;
+    const onKey = (e: KeyboardEvent) => {
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+      if (e.key === "ArrowLeft") {
+        setSelectedPage((p) => Math.max(1, p - 1));
+      } else if (e.key === "ArrowRight") {
+        setSelectedPage((p) => Math.min(pages.length, p + 1));
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [pages.length]);
+
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -135,6 +151,11 @@ function DocumentReviewInner() {
           </Select>
           {docId && (
             <>
+              <a href={buildAuthedUrl(`/documents/${docId}/download`)} target="_blank" rel="noreferrer">
+                <Button size="sm" variant="outline">
+                  <Download className="h-3.5 w-3.5" /> File Asli
+                </Button>
+              </a>
               <a href={buildAuthedUrl(`/documents/${docId}/export?format=md`)} target="_blank" rel="noreferrer">
                 <Button size="sm" variant="outline">
                   <Download className="h-3.5 w-3.5" /> Export MD

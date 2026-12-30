@@ -1,9 +1,13 @@
 """Retrieval API & Playground, Data Quality & Evaluation, Approvals, API Keys, Audit, Settings, Backup & System Health."""
 
+import csv
+import io
+import json
 from datetime import date, timedelta
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
@@ -22,7 +26,7 @@ from app.core.permissions import (
     log_audit,
     require_roles,
 )
-from app.core.security import generate_api_key, utcnow
+from app.core.security import encrypt_secret, generate_api_key, utcnow, validate_endpoint_url
 from app.models.chunks import Chunk
 from app.models.documents import Document
 from app.models.governance import (
@@ -35,14 +39,23 @@ from app.models.governance import (
     KBGlossaryTerm,
     RelevanceJudgment,
     RetrievalFeedback,
+    RetrievalQueryLog,
     SystemSetting,
+    WebhookEndpoint,
 )
 from app.models.knowledge_base import KnowledgeBase
 from app.models.pipeline import ProcessingJob
 from app.models.vectors import EmbeddingModel, IndexGeneration, VectorConnection
-from app.services.backup import create_backup, list_backups, restore_backup, verify_backup
+from app.services.backup import (
+    create_backup,
+    list_backups,
+    package_backup_archive,
+    restore_backup,
+    verify_backup,
+)
 from app.services.quality import evaluate_kb_quality, run_retrieval_evaluation
 from app.services.retrieval import execute_retrieval, get_retrieval_analytics
+from app.services.webhooks import deliver_single_webhook
 
 router = APIRouter(tags=["Retrieval, Quality, Governance & System"])
 
@@ -507,22 +520,35 @@ def list_approvals(
     if decision:
         stmt = stmt.where(Approval.decision == decision)
     rows = db.execute(stmt.order_by(Approval.created_at.desc())).scalars().all()
-    return [
-        {
-            "id": a.id,
-            "knowledge_base_id": a.knowledge_base_id,
-            "target_type": a.target_type,
-            "target_id": a.target_id,
-            "policy": a.policy,
-            "decision": a.decision,
-            "notes": a.notes,
-            "requested_by": a.requested_by,
-            "decided_by": a.decided_by,
-            "decided_at": a.decided_at.isoformat() if a.decided_at else None,
-            "created_at": a.created_at.isoformat() if a.created_at else None,
-        }
-        for a in rows
-    ]
+    kb_map = {k.id: k.name for k in db.execute(select(KnowledgeBase)).scalars().all()}
+    doc_map = {d.id: d.title for d in db.execute(select(Document)).scalars().all()}
+    out: list[dict[str, Any]] = []
+    for a in rows:
+        kb_name = kb_map.get(a.knowledge_base_id)
+        if a.target_type == "knowledge_base":
+            t_name = kb_map.get(a.target_id) or kb_name or a.target_id[:8]
+        elif a.target_type == "document":
+            t_name = doc_map.get(a.target_id) or a.target_id[:8]
+        else:
+            t_name = kb_name or a.target_id[:8]
+        out.append(
+            {
+                "id": a.id,
+                "knowledge_base_id": a.knowledge_base_id,
+                "kb_name": kb_name,
+                "target_type": a.target_type,
+                "target_id": a.target_id,
+                "target_name": t_name,
+                "policy": a.policy,
+                "decision": a.decision,
+                "notes": a.notes,
+                "requested_by": a.requested_by,
+                "decided_by": a.decided_by,
+                "decided_at": a.decided_at.isoformat() if a.decided_at else None,
+                "created_at": a.created_at.isoformat() if a.created_at else None,
+            }
+        )
+    return out
 
 
 @router.post("/approvals", status_code=status.HTTP_201_CREATED)
@@ -584,21 +610,28 @@ def list_api_keys(
     db: Session = Depends(get_db),
 ) -> list[dict[str, Any]]:
     rows = db.execute(select(ApiKey).where(ApiKey.is_deleted.is_(False)).order_by(ApiKey.created_at.desc())).scalars().all()
-    return [
-        {
-            "id": k.id,
-            "name": k.name,
-            "key_prefix": k.key_prefix,
-            "scopes": k.scopes_json,
-            "allowed_kb_ids": k.allowed_kb_ids_json,
-            "rate_limit_per_minute": k.rate_limit_per_minute,
-            "is_active": k.is_active,
-            "expires_at": k.expires_at.isoformat() if k.expires_at else None,
-            "last_used_at": k.last_used_at.isoformat() if k.last_used_at else None,
-            "created_at": k.created_at.isoformat() if k.created_at else None,
-        }
-        for k in rows
-    ]
+    out: list[dict[str, Any]] = []
+    for k in rows:
+        pid = f"apikey:{k.id}"
+        q_count = db.execute(select(func.count(RetrievalQueryLog.id)).where(RetrievalQueryLog.principal_id == pid)).scalar() or 0
+        avg_lat = db.execute(select(func.avg(RetrievalQueryLog.latency_ms)).where(RetrievalQueryLog.principal_id == pid)).scalar()
+        out.append(
+            {
+                "id": k.id,
+                "name": k.name,
+                "key_prefix": k.key_prefix,
+                "scopes": k.scopes_json,
+                "allowed_kb_ids": k.allowed_kb_ids_json,
+                "rate_limit_per_minute": k.rate_limit_per_minute,
+                "is_active": k.is_active,
+                "expires_at": k.expires_at.isoformat() if k.expires_at else None,
+                "last_used_at": k.last_used_at.isoformat() if k.last_used_at else None,
+                "created_at": k.created_at.isoformat() if k.created_at else None,
+                "query_count": int(q_count),
+                "avg_latency_ms": round(float(avg_lat), 1) if avg_lat is not None else None,
+            }
+        )
+    return out
 
 
 @router.post("/api-keys", status_code=status.HTTP_201_CREATED)
@@ -650,6 +683,98 @@ def revoke_api_key(
     return {"revoked": True, "id": key_id}
 
 
+# -------------------- WEBHOOKS (KB PUBLISH / ROLLBACK EVENTS) --------------------
+
+
+class CreateWebhookRequest(BaseModel):
+    name: str = Field(min_length=2, max_length=160)
+    target_url: str = Field(min_length=8, max_length=500)
+    knowledge_base_id: str | None = None
+    secret: str | None = None
+    events: list[str] = Field(default_factory=lambda: ["kb.published", "kb.rolled_back"])
+
+
+@router.get("/webhooks")
+def list_webhooks(
+    _auth: AuthContext = Depends(require_roles("administrator", "developer")),
+    db: Session = Depends(get_db),
+) -> list[dict[str, Any]]:
+    rows = db.execute(select(WebhookEndpoint).order_by(WebhookEndpoint.created_at.desc())).scalars().all()
+    kb_map = {k.id: k.name for k in db.execute(select(KnowledgeBase)).scalars().all()}
+    return [
+        {
+            "id": w.id,
+            "name": w.name,
+            "target_url": w.target_url,
+            "knowledge_base_id": w.knowledge_base_id,
+            "kb_name": kb_map.get(w.knowledge_base_id) if w.knowledge_base_id else "Semua Knowledge Base",
+            "has_secret": bool(w.encrypted_secret),
+            "events": w.events_json,
+            "is_active": w.is_active,
+            "last_triggered_at": w.last_triggered_at.isoformat() if w.last_triggered_at else None,
+            "last_status_code": w.last_status_code,
+            "last_error": w.last_error,
+        }
+        for w in rows
+    ]
+
+
+@router.post("/webhooks", status_code=status.HTTP_201_CREATED)
+def create_webhook(
+    payload: CreateWebhookRequest,
+    auth: AuthContext = Depends(require_roles("administrator", "developer")),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    try:
+        validate_endpoint_url(payload.target_url, allow_private=True)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    row = WebhookEndpoint(
+        name=payload.name.strip(),
+        target_url=payload.target_url.strip(),
+        knowledge_base_id=payload.knowledge_base_id or None,
+        encrypted_secret=encrypt_secret(payload.secret) if payload.secret else None,
+        events_json=payload.events or ["kb.published", "kb.rolled_back"],
+        is_active=True,
+    )
+    db.add(row)
+    log_audit(db, action="webhook.create", resource_type="webhook", resource_id=row.id, user_id=auth.user.id if auth.user else None)
+    db.commit()
+    return {"id": row.id, "name": row.name, "target_url": row.target_url, "has_secret": bool(row.encrypted_secret)}
+
+
+@router.post("/webhooks/{webhook_id}/test")
+def test_webhook_endpoint(
+    webhook_id: str,
+    _auth: AuthContext = Depends(require_roles("administrator", "developer")),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    hook = db.get(WebhookEndpoint, webhook_id)
+    if not hook:
+        raise HTTPException(status_code=404, detail="Webhook not found")
+    return deliver_single_webhook(
+        db,
+        hook,
+        "webhook.test",
+        {"message": "Test event dari RAG-KMS", "webhook_id": hook.id, "knowledge_base_id": hook.knowledge_base_id},
+    )
+
+
+@router.delete("/webhooks/{webhook_id}")
+def delete_webhook(
+    webhook_id: str,
+    auth: AuthContext = Depends(require_roles("administrator", "developer")),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    hook = db.get(WebhookEndpoint, webhook_id)
+    if not hook:
+        raise HTTPException(status_code=404, detail="Webhook not found")
+    db.delete(hook)
+    log_audit(db, action="webhook.delete", resource_type="webhook", resource_id=webhook_id, user_id=auth.user.id if auth.user else None)
+    db.commit()
+    return {"deleted": True, "id": webhook_id}
+
+
 # -------------------- AUDIT LOGS, SETTINGS & BACKUPS --------------------
 
 
@@ -657,12 +782,22 @@ def revoke_api_key(
 def list_audit_logs(
     limit: int = Query(default=100, ge=1, le=500),
     action: str | None = None,
+    resource_type: str | None = None,
+    q: str | None = None,
     _auth: AuthContext = Depends(get_auth_context),
     db: Session = Depends(get_db),
 ) -> list[dict[str, Any]]:
     stmt = select(AuditLog)
     if action:
         stmt = stmt.where(AuditLog.action.ilike(f"%{action}%"))
+    if resource_type:
+        stmt = stmt.where(AuditLog.resource_type.ilike(f"%{resource_type}%"))
+    if q:
+        stmt = stmt.where(
+            AuditLog.action.ilike(f"%{q}%")
+            | AuditLog.resource_type.ilike(f"%{q}%")
+            | AuditLog.resource_id.ilike(f"%{q}%")
+        )
     rows = db.execute(stmt.order_by(AuditLog.created_at.desc()).limit(limit)).scalars().all()
     return [
         {
@@ -677,6 +812,40 @@ def list_audit_logs(
         }
         for r in rows
     ]
+
+
+@router.get("/audit-logs/export")
+def export_audit_logs_csv(
+    action: str | None = None,
+    resource_type: str | None = None,
+    limit: int = Query(default=1000, ge=1, le=5000),
+    _auth: AuthContext = Depends(require_roles("administrator", "reviewer")),
+    db: Session = Depends(get_db),
+) -> Response:
+    stmt = select(AuditLog)
+    if action:
+        stmt = stmt.where(AuditLog.action.ilike(f"%{action}%"))
+    if resource_type:
+        stmt = stmt.where(AuditLog.resource_type.ilike(f"%{resource_type}%"))
+    rows = db.execute(stmt.order_by(AuditLog.created_at.desc()).limit(limit)).scalars().all()
+    buf = io.StringIO()
+    writer = csv.writer(buf)
+    writer.writerow(["created_at", "action", "resource_type", "resource_id", "user_id", "ip_address", "details"])
+    for r in rows:
+        writer.writerow([
+            r.created_at.isoformat() if r.created_at else "",
+            r.action,
+            r.resource_type or "",
+            r.resource_id or "",
+            r.user_id or "",
+            r.ip_address or "",
+            json.dumps(r.details_json or {}, ensure_ascii=False),
+        ])
+    return Response(
+        content=buf.getvalue().encode("utf-8"),
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": 'attachment; filename="ragkms_audit_logs.csv"'},
+    )
 
 
 @router.get("/settings")
@@ -731,6 +900,19 @@ def verify_backup_endpoint(backup_id: str, _auth: AuthContext = Depends(require_
     try:
         return verify_backup(backup_id)
     except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@router.get("/backups/{backup_id}/download")
+def download_backup_archive(backup_id: str, _auth: AuthContext = Depends(require_roles("administrator"))) -> FileResponse:
+    try:
+        tar_path = package_backup_archive(backup_id)
+        return FileResponse(
+            path=str(tar_path),
+            media_type="application/gzip",
+            filename=f"{backup_id}.tar.gz",
+        )
+    except (FileNotFoundError, ValueError) as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
 
 

@@ -195,3 +195,18 @@ def restore_backup(backup_id: str) -> dict[str, Any]:
         restored.append("database.sqlite3")
 
     return {"backup_id": backup_id, "restored_components": restored, "verified": True}
+
+
+def package_backup_archive(backup_id: str) -> Path:
+    """Create (or reuse) a downloadable .tar.gz bundle of a verified backup directory."""
+    settings = get_settings()
+    root = Path(settings.BACKUP_DIR).resolve()
+    bdir = (root / backup_id).resolve()
+    bdir.relative_to(root)
+    if not (bdir / "manifest.json").exists():
+        raise FileNotFoundError(f"Backup '{backup_id}' not found")
+    archive_base = root / f"{backup_id}_bundle"
+    tar_path = Path(f"{archive_base}.tar.gz")
+    if not tar_path.exists():
+        shutil.make_archive(str(archive_base), "gztar", str(bdir))
+    return tar_path

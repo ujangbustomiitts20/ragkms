@@ -55,10 +55,10 @@ class AuthContext:
 
     @property
     def principal_id(self) -> str:
-        if self.user:
-            return self.user.id
         if self.api_key:
             return f"apikey:{self.api_key.id}"
+        if self.user:
+            return self.user.id
         return "anonymous"
 
     @property

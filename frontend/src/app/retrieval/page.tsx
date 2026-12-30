@@ -1,8 +1,8 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { Columns2, Search, ThumbsDown, ThumbsUp } from "lucide-react";
+import { Bookmark, Columns2, Download, Search, ThumbsDown, ThumbsUp, Trash2 } from "lucide-react";
 import { apiFetch } from "@/lib/api";
 import { useApp } from "@/components/providers";
 import { Badge, Button, Card, CardContent, CardHeader, Input, Select } from "@/components/ui/primitives";
@@ -28,6 +28,59 @@ export default function RetrievalPlaygroundPage() {
   const [result, setResult] = useState<any | null>(null);
   const [compareRes, setCompareRes] = useState<any | null>(null);
   const [ratedChunks, setRatedChunks] = useState<Record<string, string>>({});
+  const [presets, setPresets] = useState<Array<{ id: string; name: string; query: string; searchType: string; kbId: string }>>([]);
+
+  useEffect(() => {
+    try {
+      const raw = localStorage.getItem("ragkms_retrieval_presets");
+      if (raw) setPresets(JSON.parse(raw));
+    } catch {
+      // ignore storage errors
+    }
+  }, []);
+
+  const savePreset = () => {
+    if (!query.trim()) return;
+    const item = {
+      id: String(Date.now()),
+      name: query.trim().slice(0, 42),
+      query: query.trim(),
+      searchType,
+      kbId,
+    };
+    const next = [item, ...presets.filter((p) => p.query !== item.query)].slice(0, 12);
+    setPresets(next);
+    localStorage.setItem("ragkms_retrieval_presets", JSON.stringify(next));
+    notify("Preset query uji disimpan.", "success");
+  };
+
+  const deletePreset = (id: string) => {
+    const next = presets.filter((p) => p.id !== id);
+    setPresets(next);
+    localStorage.setItem("ragkms_retrieval_presets", JSON.stringify(next));
+  };
+
+  const exportResults = (format: "json" | "csv") => {
+    if (!result?.results) return;
+    let blob: Blob;
+    let filename = `retrieval_${result.search_type || "results"}.${format}`;
+    if (format === "json") {
+      blob = new Blob([JSON.stringify(result, null, 2)], { type: "application/json;charset=utf-8" });
+    } else {
+      const header = ["rank", "score", "document_title", "filename", "page_start", "section", "article", "content"];
+      const esc = (v: any) => `"${String(v ?? "").replace(/"/g, '""').replace(/\n/g, " ")}"`;
+      const rows = (result.results || []).map((r: any) =>
+        [r.rank, r.score, r.document_title, r.filename, r.page_start, r.section, r.article, r.content].map(esc).join(",")
+      );
+      blob = new Blob([[header.join(","), ...rows].join("\n")], { type: "text/csv;charset=utf-8" });
+    }
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = filename;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
 
   const kbsQ = useQuery({
     queryKey: ["knowledge-bases"],
@@ -270,7 +323,34 @@ export default function RetrievalPlaygroundPage() {
               {compareMode ? <Columns2 className="h-4 w-4" /> : <Search className="h-4 w-4" />}
               {searchMut.isPending ? "Mencari..." : compareMode ? "Bandingkan A vs B" : "Uji Retrieval"}
             </Button>
+            <Button type="button" variant="outline" onClick={savePreset} disabled={!query.trim()} title="Simpan Query Preset">
+              <Bookmark className="h-4 w-4" /> Simpan Preset
+            </Button>
           </div>
+
+          {presets.length > 0 && (
+            <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+              <span className="text-muted-foreground font-medium">Preset Tersimpan:</span>
+              {presets.map((p) => (
+                <span key={p.id} className="inline-flex items-center gap-1 rounded-full border bg-slate-50 px-2.5 py-0.5">
+                  <button
+                    type="button"
+                    className="hover:text-primary font-medium"
+                    onClick={() => {
+                      setQuery(p.query);
+                      setSearchType(p.searchType);
+                      if (p.kbId) setKbId(p.kbId);
+                    }}
+                  >
+                    {p.name}
+                  </button>
+                  <button type="button" onClick={() => deletePreset(p.id)} className="text-slate-400 hover:text-rose-600" aria-label="Hapus preset">
+                    <Trash2 className="h-3 w-3" />
+                  </button>
+                </span>
+              ))}
+            </div>
+          )}
 
           <div className="flex flex-wrap gap-x-4 gap-y-2 text-xs">
             <label className="flex items-center gap-1.5 cursor-pointer">
@@ -314,7 +394,17 @@ export default function RetrievalPlaygroundPage() {
           <CardHeader
             title={`Hasil Retrieval (${result.results?.length ?? 0} ditemukan)`}
             description={`Metode: ${result.search_type} · Scope: ${result.scope} · Model: ${result.embedding_model || "-"} · Latency: ${result.latency_ms} ms`}
-            action={<Badge variant="info">Pub v{result.publication_version}</Badge>}
+            action={
+              <div className="flex items-center gap-1.5">
+                <Button size="sm" variant="outline" onClick={() => exportResults("json")}>
+                  <Download className="h-3 w-3" /> JSON
+                </Button>
+                <Button size="sm" variant="outline" onClick={() => exportResults("csv")}>
+                  <Download className="h-3 w-3" /> CSV
+                </Button>
+                <Badge variant="info">Pub v{result.publication_version}</Badge>
+              </div>
+            }
           />
           <CardContent className="space-y-3">
             {result.expanded_query && (

@@ -2,6 +2,7 @@
 
 import React, { createContext, useContext, useEffect, useState } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { AlertCircle, CheckCircle2, Info, X } from "lucide-react";
 import { apiFetch, getStoredToken, setStoredToken } from "@/lib/api";
 import { type Locale, translate } from "@/lib/i18n";
 
@@ -12,6 +13,12 @@ export interface CurrentUser {
   roles: string[];
   permissions: string[];
   locale: string;
+}
+
+interface ToastItem {
+  id: number;
+  message: string;
+  type: "success" | "error" | "info";
 }
 
 interface AppContextValue {
@@ -50,7 +57,7 @@ export function Providers({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<CurrentUser | null>(null);
   const [loadingAuth, setLoadingAuth] = useState(true);
   const [locale, setLocaleState] = useState<Locale>("id");
-  const [toast, setToast] = useState<{ message: string; type: "success" | "error" | "info" } | null>(null);
+  const [toasts, setToasts] = useState<ToastItem[]>([]);
 
   useEffect(() => {
     const savedLocale = localStorage.getItem("ragkms_locale") as Locale | null;
@@ -72,9 +79,14 @@ export function Providers({ children }: { children: React.ReactNode }) {
     localStorage.setItem("ragkms_locale", l);
   };
 
+  const dismissToast = (id: number) => {
+    setToasts((prev) => prev.filter((item) => item.id !== id));
+  };
+
   const notify = (message: string, type: "success" | "error" | "info" = "info") => {
-    setToast({ message, type });
-    setTimeout(() => setToast(null), 4500);
+    const id = Date.now() + Math.floor(Math.random() * 1000);
+    setToasts((prev) => [...prev.slice(-3), { id, message, type }]);
+    setTimeout(() => dismissToast(id), type === "error" ? 6500 : 4500);
   };
 
   const login = async (email: string, password: string) => {
@@ -99,19 +111,38 @@ export function Providers({ children }: { children: React.ReactNode }) {
     <QueryClientProvider client={queryClient}>
       <AppContext.Provider value={{ user, loadingAuth, login, logout, locale, setLocale, t, notify }}>
         {children}
-        {toast && (
-          <div className="fixed bottom-5 right-5 z-50 max-w-md rounded-lg border px-4 py-3 text-sm font-medium shadow-lg bg-white">
-            <div
-              className={
-                toast.type === "error"
-                  ? "text-rose-700"
-                  : toast.type === "success"
-                  ? "text-emerald-700"
-                  : "text-slate-800"
-              }
-            >
-              {toast.message}
-            </div>
+        {toasts.length > 0 && (
+          <div className="fixed bottom-5 right-5 z-50 flex flex-col gap-2 max-w-md w-full pointer-events-none px-4 sm:px-0">
+            {toasts.map((toast) => (
+              <div
+                key={toast.id}
+                role="status"
+                className={`pointer-events-auto flex items-start gap-2.5 rounded-lg border px-3.5 py-3 text-xs font-medium shadow-lg bg-white ${
+                  toast.type === "error"
+                    ? "border-rose-200 text-rose-800"
+                    : toast.type === "success"
+                    ? "border-emerald-200 text-emerald-800"
+                    : "border-slate-200 text-slate-800"
+                }`}
+              >
+                {toast.type === "error" ? (
+                  <AlertCircle className="h-4 w-4 shrink-0 text-rose-600 mt-0.5" />
+                ) : toast.type === "success" ? (
+                  <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600 mt-0.5" />
+                ) : (
+                  <Info className="h-4 w-4 shrink-0 text-blue-600 mt-0.5" />
+                )}
+                <div className="flex-1 leading-relaxed">{toast.message}</div>
+                <button
+                  type="button"
+                  onClick={() => dismissToast(toast.id)}
+                  aria-label="Tutup notifikasi"
+                  className="text-slate-400 hover:text-slate-700"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            ))}
           </div>
         )}
       </AppContext.Provider>

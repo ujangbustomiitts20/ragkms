@@ -33,7 +33,7 @@ const WIZARD_STEPS = [
 
 export default function DashboardPage() {
   const { t } = useApp();
-  const [activeStep, setActiveStep] = useState(1);
+  const [selectedStep, setSelectedStep] = useState<number | null>(null);
 
   const statsQ = useQuery({
     queryKey: ["system-stats"],
@@ -49,6 +49,23 @@ export default function DashboardPage() {
 
   const stats = statsQ.data;
   const health = healthQ.data;
+
+  // Auto-detect real completed milestones from live stats
+  const stepDoneMap: Record<number, boolean> = {
+    1: (stats?.knowledge_bases_total ?? 0) > 0,
+    2: (stats?.documents_total ?? 0) > 0,
+    3: (stats?.knowledge_bases_total ?? 0) > 0,
+    4: (stats?.documents_total ?? 0) > 0,
+    5: (stats?.documents_total ?? 0) > 0 && (stats?.active_jobs ?? 0) === 0,
+    6: (stats?.documents_total ?? 0) > 0 && (stats?.documents_needing_review ?? 0) === 0,
+    7: (stats?.chunks_total ?? 0) > 0 && (stats?.chunks_stale ?? 0) === 0,
+    8: (stats?.vectors_total ?? 0) > 0,
+    9: (stats?.vectors_total ?? 0) > 0,
+    10: (stats?.knowledge_bases_published ?? 0) > 0,
+  };
+  const completedCount = Object.values(stepDoneMap).filter(Boolean).length;
+  const firstPendingStep = WIZARD_STEPS.find((w) => !stepDoneMap[w.step])?.step ?? 10;
+  const activeStep = selectedStep ?? firstPendingStep;
 
   const statCards = [
     { label: "Knowledge Base", value: stats?.knowledge_bases_total ?? 0, sub: `${stats?.knowledge_bases_published ?? 0} Published`, icon: FolderKanban, href: "/knowledge-bases" },
@@ -92,29 +109,39 @@ export default function DashboardPage() {
           }
           description={t("wizard_desc")}
           action={
-            <Badge variant="info">
-              Langkah {activeStep} / 10
-            </Badge>
+            <div className="flex items-center gap-2">
+              <Badge variant={completedCount === 10 ? "success" : "info"}>
+                {completedCount}/10 Selesai
+              </Badge>
+              <Badge variant="outline">Aktif: Langkah {activeStep}</Badge>
+            </div>
           }
         />
         <CardContent className="space-y-4">
-          <ProgressBar value={activeStep * 10} />
+          <ProgressBar value={completedCount * 10} />
           <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-5">
             {WIZARD_STEPS.map((w) => {
               const isCurrent = w.step === activeStep;
+              const isDone = Boolean(stepDoneMap[w.step]);
               return (
                 <div
                   key={w.step}
-                  onClick={() => setActiveStep(w.step)}
+                  onClick={() => setSelectedStep(w.step)}
                   className={`cursor-pointer rounded-lg border p-3 transition ${
                     isCurrent
                       ? "border-primary bg-blue-50/70 ring-1 ring-primary"
+                      : isDone
+                      ? "border-emerald-200 bg-emerald-50/40 hover:bg-emerald-50/70"
                       : "bg-white hover:bg-slate-50"
                   }`}
                 >
                   <div className="flex items-center justify-between">
-                    <span className="inline-flex h-5 w-5 items-center justify-center rounded-full bg-primary/10 text-[11px] font-bold text-primary">
-                      {w.step}
+                    <span
+                      className={`inline-flex h-5 w-5 items-center justify-center rounded-full text-[11px] font-bold ${
+                        isDone ? "bg-emerald-600 text-white" : "bg-primary/10 text-primary"
+                      }`}
+                    >
+                      {isDone ? "✓" : w.step}
                     </span>
                     <Link
                       href={w.href}
@@ -134,7 +161,7 @@ export default function DashboardPage() {
               variant="outline"
               size="sm"
               disabled={activeStep <= 1}
-              onClick={() => setActiveStep((s) => Math.max(1, s - 1))}
+              onClick={() => setSelectedStep(Math.max(1, activeStep - 1))}
             >
               Sebelumnya
             </Button>
@@ -148,7 +175,7 @@ export default function DashboardPage() {
               variant="outline"
               size="sm"
               disabled={activeStep >= 10}
-              onClick={() => setActiveStep((s) => Math.min(10, s + 1))}
+              onClick={() => setSelectedStep(Math.min(10, activeStep + 1))}
             >
               Berikutnya
             </Button>

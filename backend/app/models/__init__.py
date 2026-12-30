@@ -26,6 +26,7 @@ from app.models.governance import (
     RetrievalFeedback,
     RetrievalQueryLog,
     SystemSetting,
+    WebhookEndpoint,
 )
 from app.models.identity import Organization, Permission, Role, User, UserRole
 from app.models.knowledge_base import (
@@ -104,4 +105,5 @@ __all__ = [
     "KBGlossaryTerm",
     "RetrievalQueryLog",
     "RetrievalFeedback",
+    "WebhookEndpoint",
 ]

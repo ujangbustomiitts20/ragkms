@@ -2,6 +2,22 @@
 
 Semua perubahan penting pada proyek ini dicatat mengikuti format *Keep a Changelog*.
 
+## [1.3.0] - 2026-12-30
+
+### Added & Improved — Audit UI/UX & Fitur Produksi (Gelombang 1 & 2)
+- **Navigasi & Core UX:**
+  - Sidebar terkelompok dalam 4 bagian (*Utama*, *Ingestion & Kurasi*, *Vector & Retrieval*, *Tata Kelola & Sistem*) dengan filter otomatis sesuai role RBAC dan **badge angka live** (*Perlu Review*, *Job Gagal*, *Approval Pending*).
+  - Perbaikan Global Search header (`Ctrl+K`) tersinkronisasi penuh ke query URL `/documents?q=`.
+  - Penggantian seluruh `confirm()` browser dengan komponen **`ConfirmDialog`** terstandar, `Modal` dengan dukungan `ESC` + klik backdrop + ARIA, **Multi-Toast Stack** dengan tombol tutup, **`Skeleton`**, **`EmptyState`**, dan tombol show/hide password di Login.
+  - **10-Step Onboarding Wizard** di Dashboard otomatis mencentang hijau (`✓`) berdasarkan progres statistik nyata.
+- **Fitur Produksi Backend & GUI:**
+  - **CRUD Penuh Embedding Models** (`PATCH`, `set-default`, `DELETE` + proteksi hapus model default, `device`, `api_key` terenkripsi, `query_instruction`/`document_instruction`, `is_cloud`).
+  - **Approval Workflow & Audit Trail:** Menampilkan nama KB/dokumen nyata (`target_name`, `kb_name`), modal **Catatan Keputusan Reviewer** (wajib isi alasan saat menolak), filter Audit Logs & Jobs, serta **Export Audit Logs CSV** (`/api/v1/audit-logs/export`).
+  - **API Integration & Signed Webhooks:** Tabel `webhook_endpoints` (`91e4debaaf3b`), dispatch otomatis bertanda tangan **HMAC-SHA256** (`X-RagKms-Signature`) saat KB dipublikasikan/rollback + SSRF guard, tombol **Salin Kode (Copy)** pada 6 snippet (termasuk RAG v1.2+ & Feedback Loop), scope opsional `staging:read`, kedaluwarsa API Key, dan telemetri pemakaian (`query_count`, `avg_latency_ms`).
+  - **Dokumen, Import, Review, Retrieval & Backup:** Unduh file asli immutable (`/documents/{id}/download` + per versi), hapus file individual (`×`) & progress bar upload (`0–100%`) di `/import`, navigasi keyboard `←`/`→` di `/review`, **Saved Query Presets** & **Export JSON/CSV** di `/retrieval`, serta **Unduh Arsip Backup (`.tar.gz`)** & pengaturan jadwal backup Celery Beat di `/settings`.
+- **User Manuals v1.3 (Live & 5 PDF):**
+  - Seluruh 5 panduan Markdown (`USER_MANUAL.md`, `OPERATOR_MANUAL.md`, `REVIEWER_MANUAL.md`, `DEVELOPER_MANUAL.md`, `ADMIN_MANUAL.md`) diperbarui dan seluruh 5 berkas PDF di `docs/manuals/pdf/` digenerate ulang.
+
 ## [1.2.0] - 2026-12-30
 
 ### Added — 7 Peningkatan Kualitas RAG Production-Grade

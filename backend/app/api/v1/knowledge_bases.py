@@ -28,6 +28,7 @@ from app.models.vectors import EmbeddingModel, IndexGeneration, VectorConnection
 from app.services.indexing import resolve_kb_vector_connection
 from app.services.quality import evaluate_kb_quality
 from app.services.templates import KB_TEMPLATES, get_template
+from app.services.webhooks import dispatch_webhook_event
 
 router = APIRouter(prefix="/knowledge-bases", tags=["Knowledge Bases"])
 
@@ -572,6 +573,18 @@ def publish_knowledge_base(
         details={"publication_version": next_pub_ver, "generation_id": gen.id},
     )
     db.commit()
+    webhook_deliveries = dispatch_webhook_event(
+        db,
+        event_type="kb.published",
+        knowledge_base_id=kb.id,
+        payload={
+            "knowledge_base_id": kb.id,
+            "knowledge_base_name": kb.name,
+            "publication_version": next_pub_ver,
+            "collection_name": gen.collection_name,
+            "vector_count": gen.point_count,
+        },
+    )
     return {
         "knowledge_base_id": kb.id,
         "publication_version": next_pub_ver,
@@ -580,6 +593,7 @@ def publish_knowledge_base(
         "quality_score": qreport.overall_score,
         "status": "PUBLISHED",
         "alias_info": alias_info,
+        "webhook_deliveries": webhook_deliveries,
     }
 
 
@@ -643,10 +657,22 @@ def rollback_knowledge_base(
         details={"rolled_back_to_version": target_pub.publication_version, "notes": payload.notes},
     )
     db.commit()
+    webhook_deliveries = dispatch_webhook_event(
+        db,
+        event_type="kb.rolled_back",
+        knowledge_base_id=kb.id,
+        payload={
+            "knowledge_base_id": kb.id,
+            "knowledge_base_name": kb.name,
+            "active_publication_version": kb.active_publication_version,
+            "collection_name": target_gen.collection_name,
+        },
+    )
     return {
         "knowledge_base_id": kb.id,
         "active_publication_version": kb.active_publication_version,
         "active_index_generation_id": target_gen.id,
         "collection_name": target_gen.collection_name,
         "status": "ROLLED_BACK",
+        "webhook_deliveries": webhook_deliveries,
     }

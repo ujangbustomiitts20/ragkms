@@ -21,6 +21,7 @@ import {
   Card,
   CardContent,
   CardHeader,
+  ConfirmDialog,
   Input,
   Modal,
   Select,
@@ -37,6 +38,7 @@ export default function KnowledgeBasesPage() {
   const [pubModalKb, setPubModalKb] = useState<any | null>(null);
   const [editKb, setEditKb] = useState<any | null>(null);
   const [permModalKb, setPermModalKb] = useState<any | null>(null);
+  const [archiveKbTarget, setArchiveKbTarget] = useState<any | null>(null);
 
   // Create form state
   const [name, setName] = useState("");
@@ -323,9 +325,7 @@ export default function KnowledgeBasesPage() {
                   size="sm"
                   variant="ghost"
                   className="ml-auto text-rose-600 hover:bg-rose-50"
-                  onClick={() => {
-                    if (confirm(`Arsipkan Knowledge Base '${kb.name}'?`)) deleteMut.mutate(kb.id);
-                  }}
+                  onClick={() => setArchiveKbTarget(kb)}
                 >
                   <Trash2 className="h-3.5 w-3.5" />
                 </Button>
@@ -665,6 +665,21 @@ export default function KnowledgeBasesPage() {
           )}
         </div>
       </Modal>
+
+      <ConfirmDialog
+        open={!!archiveKbTarget}
+        title="Arsipkan Knowledge Base?"
+        description={`Knowledge Base '${archiveKbTarget?.name || ""}' akan diarsipkan (soft-delete) dan tidak lagi tersedia pada production retrieval API.`}
+        confirmLabel="Ya, Arsipkan KB"
+        busy={deleteMut.isPending}
+        onCancel={() => setArchiveKbTarget(null)}
+        onConfirm={() => {
+          if (archiveKbTarget) {
+            deleteMut.mutate(archiveKbTarget.id);
+            setArchiveKbTarget(null);
+          }
+        }}
+      />
     </div>
   );
 }

@@ -337,6 +337,107 @@ def create_embedding_model(
     return _serialize_emb_model(db, m)
 
 
+class UpdateEmbeddingModelRequest(BaseModel):
+    name: str | None = Field(default=None, min_length=2, max_length=160)
+    endpoint: str | None = None
+    api_key: str | None = None
+    dimension: int | None = Field(default=None, ge=32, le=8192)
+    max_input_tokens: int | None = Field(default=None, ge=64, le=32768)
+    batch_size: int | None = Field(default=None, ge=1, le=256)
+    device: str | None = Field(default=None, pattern="^(cpu|cuda|auto)$")
+    query_instruction: str | None = None
+    document_instruction: str | None = None
+    is_cloud: bool | None = None
+    is_active: bool | None = None
+
+
+@router.patch("/embeddings/models/{model_id}")
+def update_embedding_model(
+    model_id: str,
+    payload: UpdateEmbeddingModelRequest,
+    auth: AuthContext = Depends(require_roles("administrator", "operator")),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    m = db.get(EmbeddingModel, model_id)
+    if not m:
+        raise HTTPException(status_code=404, detail="Embedding model not found")
+    if payload.endpoint is not None and payload.endpoint.strip():
+        try:
+            validate_endpoint_url(payload.endpoint.strip(), allow_private=True)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        m.endpoint = payload.endpoint.strip()
+    if payload.name is not None:
+        m.name = payload.name
+    if payload.api_key is not None and payload.api_key.strip():
+        m.encrypted_api_key = encrypt_secret(payload.api_key.strip())
+    if payload.dimension is not None:
+        m.dimension = payload.dimension
+    if payload.max_input_tokens is not None:
+        m.max_input_tokens = payload.max_input_tokens
+    if payload.batch_size is not None:
+        m.batch_size = payload.batch_size
+    if payload.device is not None:
+        m.device = payload.device
+    if payload.query_instruction is not None:
+        m.query_instruction = payload.query_instruction or None
+    if payload.document_instruction is not None:
+        m.document_instruction = payload.document_instruction or None
+    if payload.is_cloud is not None:
+        m.is_cloud = payload.is_cloud
+    if payload.is_active is not None:
+        m.is_active = payload.is_active
+
+    m.fingerprint = compute_embedding_fingerprint(
+        provider=m.provider,
+        model_identifier=m.model_identifier,
+        model_version=m.model_version,
+        dimension=m.dimension,
+        normalize=m.normalize_embeddings,
+        query_instruction=m.query_instruction,
+        document_instruction=m.document_instruction,
+        distance_metric=m.distance_metric,
+    )
+    log_audit(db, action="embedding_model.update", resource_type="embedding_model", resource_id=m.id, user_id=auth.user.id if auth.user else None)
+    db.commit()
+    return _serialize_emb_model(db, m)
+
+
+@router.post("/embeddings/models/{model_id}/set-default")
+def set_default_embedding_model(
+    model_id: str,
+    auth: AuthContext = Depends(require_roles("administrator")),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    m = db.get(EmbeddingModel, model_id)
+    if not m:
+        raise HTTPException(status_code=404, detail="Embedding model not found")
+    for old in db.execute(select(EmbeddingModel).where(EmbeddingModel.is_default.is_(True))).scalars().all():
+        old.is_default = False
+    m.is_default = True
+    m.is_active = True
+    log_audit(db, action="embedding_model.set_default", resource_type="embedding_model", resource_id=m.id, user_id=auth.user.id if auth.user else None)
+    db.commit()
+    return _serialize_emb_model(db, m)
+
+
+@router.delete("/embeddings/models/{model_id}")
+def delete_embedding_model(
+    model_id: str,
+    auth: AuthContext = Depends(require_roles("administrator")),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    m = db.get(EmbeddingModel, model_id)
+    if not m:
+        raise HTTPException(status_code=404, detail="Embedding model not found")
+    if m.is_default:
+        raise HTTPException(status_code=400, detail="Tidak dapat menghapus model embedding default aktif. Pindahkan default terlebih dahulu.")
+    db.delete(m)
+    log_audit(db, action="embedding_model.delete", resource_type="embedding_model", resource_id=model_id, user_id=auth.user.id if auth.user else None)
+    db.commit()
+    return {"deleted": True, "id": model_id}
+
+
 @router.post("/embeddings/models/{model_id}/test-connection")
 def test_embedding_connection(
     model_id: str,

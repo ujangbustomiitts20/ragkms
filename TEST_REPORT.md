@@ -7,11 +7,12 @@
 
 | Kategori Pengujian | Tool / Perintah | Hasil | Catatan |
 | --- | --- | --- | --- |
-| **Database Migration (46 Tabel)** | `alembic upgrade head` (`dae5532c66c5`) | **PASS** | 43 tabel inti + 3 tabel RAG lanjutan (`kb_glossary_terms`, `retrieval_query_logs`, `retrieval_feedbacks`); seed idempotent (termasuk Ollama `all-minilm` & 16 istilah glosarium Indonesia). |
+| **Database Migration (47 Tabel)** | `alembic upgrade head` (`91e4debaaf3b`) | **PASS** | 43 tabel inti + 3 tabel RAG lanjutan (`kb_glossary_terms`, `retrieval_query_logs`, `retrieval_feedbacks`) + 1 tabel webhook (`webhook_endpoints`). |
 | **Backend Linting** | `ruff check app tests scripts` | **PASS** | 0 error. |
-| **Frontend Typecheck** | `npm run typecheck` (`tsc --noEmit`) | **PASS** | 0 TypeScript error pada seluruh halaman & komponen. |
-| **Frontend Production Build** | `npm run build` (`next build`) | **PASS** | 20/20 routes terkompilasi bersih (termasuk `/manual`, Glossary, Retrieval RAG 1-7 controls, & Analytics). |
-| **Full Automated Backend Suite** | `pytest -v` | **PASS (19 passed, 0 skipped)** | Seluruh 19 test otomatis (parser, RapidOCR, 14 chunker, security/RBAC, 18 acceptance criteria, Paket A/B/C, & seluruh 7 peningkatan RAG) lulus 100% dalam 38.42 detik. |
+| **Frontend Typecheck** | `npm run typecheck` (`tsc --noEmit`) | **PASS** | 0 TypeScript error pada seluruh halaman & komponen v1.3.0. |
+| **Frontend Production Build** | `npm run build` (`next build`) | **PASS** | 20/20 routes terkompilasi bersih (termasuk Sidebar RBAC+Badges, ConfirmDialog, Embedding CRUD, Webhooks, Presets/Export, Backup `.tar.gz`). |
+| **Full Automated Backend Suite** | `pytest -v` | **PASS (21 passed, 0 skipped)** | Seluruh 21 test otomatis (parser, RapidOCR, 14 chunker, security/RBAC, 18 acceptance criteria, Paket A/B/C, 7 peningkatan RAG, & Gelombang 1–2) lulus 100% dalam 39.33 detik. |
+| **Gelombang 1 & 2 UX/Feature Suite** | `pytest tests/test_gelombang_1_2_features.py -v` | **PASS (2/2)** | Embedding Model CRUD + default guard, Signed Webhook HMAC-SHA256 + SSRF guard, Approval `target_name`/`kb_name` + custom Reviewer notes, Document original download, API Key `query_count`/`expires_at` telemetry, Audit CSV export, & Backup `.tar.gz` download. |
 | **7 Advanced RAG Upgrades Suite** | `pytest tests/test_rag_advanced_7_upgrades.py -v` | **PASS (7/7)** | 1) Glossary + stemming Indonesia (`perizinan->izin`, `pelayanan->layan`), 2) Cross-reference linker (`Pasal 3 -> Pasal 2`), 3) Near-duplicate Stage 15 + MMR diversity, 4) Table dual-indexing (`Ringkasan Baris Tabel`) + neighbor window `±N`, 5) Temporal/lifecycle filter (`only_active_effective` + `recency_boost`), 6) Observability zero-hit analytics + external `X-API-Key` feedback loop, 7) Real Ollama neural semantic search `all-minilm` (384d) + Qdrant. |
 | **Ollama Local Neural Embedding** | `test_real_ollama_local_embedding_integration` + `test_7` | **PASS (Live)** | Terhubung langsung ke Ollama lokal `127.0.0.1:11434`, menghasilkan vektor neural 384d (`all-minilm`), dan dense semantic search menaikkan dokumen relevan ke peringkat #1 meski tanpa overlap kata kunci. |
 | **Parser & Format Tests** | `pytest tests/test_parsers_ocr_chunking.py` | **PASS** | PDF digital, PDF scan, PDF campuran, DOCX, XLSX, PPTX, HTML (XSS `<script>` stripped), corrupt PDF, unsupported extension. |
